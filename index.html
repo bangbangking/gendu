@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>跟读播放器</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d2029);--ink:light-dark(#10303d,#e9f5fa);--sub:light-dark(#48636f,#a3bfca);--sky:light-dark(#a5dcf2,#17495d);--line:light-dark(#cfdfe6,#2c4c59);--red:#d92d36}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Microsoft YaHei","PingFang SC",sans-serif}
+header,main{padding:16px max(16px,calc((100vw - 1080px)/2))}header{background:var(--sky)}h1{margin:0 0 14px;font-size:30px;line-height:1.1}h2{font-size:20px;margin:0 0 8px}p{margin:6px 0}
+button,input,select{font:inherit;color:inherit;min-height:44px;padding:8px 14px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}button{cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg)}:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+form,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#q{flex:1 1 260px}.meta{color:var(--sub);font-size:14px}header .meta{color:inherit}#back{float:right;color:inherit;padding:4px 0}
+#pl{aspect-ratio:16/9;max-width:860px;background:#000}#pl iframe{width:100%;height:100%;border:0;display:block}#play{margin-bottom:32px}.bar{margin:12px 0}.bar input{width:90px}
+#res{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:18px}.v{padding:0;border:0;text-align:start;background:none;display:flex;flex-direction:column}.v img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px}.v b{margin-top:6px;line-height:1.4;overflow-wrap:anywhere}
+summary{cursor:pointer;padding:9px 0}[hidden]{display:none!important}
+@media(max-width:600px){#pl{margin-inline:-16px}.bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.bar button{padding:8px 4px}.bar input{width:100%}#sa,#sb{grid-column:span 2}#a,#b{grid-column:span 2}#loop,#again,#copy,.bar .meta{grid-column:span 2}#res{grid-template-columns:minmax(0,1fr)}.v{display:grid;grid-template-columns:140px minmax(0,1fr);column-gap:12px;align-content:start}.v img{grid-row:1/3}.v b{margin:0;font-size:15px}}
+</style></head><body>
+<header><a id="back" hidden>返回学习日记</a><h1>跟读播放器</h1><form id="f"><input id="q" type="search" aria-label="搜索视频" placeholder="比如：越南语 声调 发音"><select id="l" aria-label="语言"><option value="">不限语言</option><option value="ja">日语</option><option value="en">英语</option><option value="fr">法语</option><option value="vi">越南语</option><option value="ko">韩语</option></select><button>搜索</button></form>
+<details id="kd"><summary>API 密钥</summary><form id="kf"><input id="key" type="password" autocomplete="off" aria-label="API 密钥" placeholder="粘贴密钥"><button>保存</button><button type="button" id="kx">清除</button></form><p class="meta">密钥只存在这个浏览器里，搜索时只发给 Google。</p></details></header>
+<main><p id="m" role="status"></p>
+<section id="play" hidden><h2 id="t"></h2><div id="pl"><div id="yt"></div></div>
+<div class="bar" id="rates" role="group" aria-label="速度"></div>
+<div class="bar"><button id="sa">从这里开始</button><input id="a" aria-label="开始时间" placeholder="0:00"><button id="sb">到这里结束</button><input id="b" aria-label="结束时间" placeholder="不限"><button id="loop" aria-pressed="true">循环这一段</button><button id="again">重播</button></div>
+<div class="bar"><button id="copy">复制片段链接</button><span class="meta">粘贴到学习日记的“资料库”里就能收藏。</span></div></section>
+<section id="res"></section></main>
+<script>
+{
+const $=i=>document.getElementById(i),msg=t=>$('m').textContent=t||'',KEY='yt-key';
+const clock=n=>{n=Math.floor(n);const p=x=>String(x).padStart(2,'0'),h=Math.floor(n/3600),m=Math.floor(n/60)%60;return(h?h+':'+p(m):m)+':'+p(n%60)};
+const sec=t=>{t=t.trim().replace(/：/g,':');return /^\d+(:\d{1,2}){0,2}$/.test(t)?t.split(':').reduce((a,b)=>a*60+ +b,0):0};
+const text=s=>new DOMParser().parseFromString(s,'text/html').body.textContent;
+let pl=null,ok=false,cur=null,rate=1,loop=true,api;
+const loadAPI=()=>api=api||new Promise((y,n)=>{window.onYouTubeIframeAPIReady=y;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>{api=null;n()};document.head.append(s)});
+const ERR={2:'视频编号不对。',5:'这个视频无法在播放器里播放。',100:'视频已被删除或设为私有。',101:'作者不允许在别的网页里播放，请换一个。',150:'作者不允许在别的网页里播放，请换一个。',153:'YouTube 没有认出这个页面，请从网站地址打开，不要直接双击网页文件。'};
+async function open(v){cur=v;$('play').hidden=false;$('t').textContent=v.t||'';$('a').value=clock(v.s||0);$('b').value=v.e?clock(v.e):'';msg('');
+ try{await loadAPI()}catch{return msg('连不上 YouTube，请检查网络。')}
+ if(pl){if(ok)pl.loadVideoById({videoId:cur.v,startSeconds:cur.s||0});return}
+ pl=new YT.Player('yt',{videoId:v.v,playerVars:{start:Math.floor(v.s||0),playsinline:1,rel:0,autoplay:1,origin:location.origin},events:{onReady:()=>{ok=true;if(cur!==v)pl.loadVideoById({videoId:cur.v,startSeconds:cur.s||0})},onStateChange:e=>{if(e.data===1&&pl.getPlaybackRate()!==rate)pl.setPlaybackRate(rate);if(e.data===0&&loop)back()},onError:e=>msg(ERR[e.data]||'播放出错了。')}})}
+const back=()=>{if(ok){pl.seekTo(sec($('a').value),true);pl.playVideo()}};
+setInterval(()=>{if(!ok||pl.getPlayerState()!==1)return;const e=sec($('b').value);if(e>sec($('a').value)&&pl.getCurrentTime()>=e){if(loop)back();else pl.pauseVideo()}},100);
+const rates=()=>{$('rates').replaceChildren(...[.5,.75,1,1.25].map(r=>{const b=document.createElement('button');b.textContent=r===1?'原速':r+' 倍';b.setAttribute('aria-pressed',r===rate);b.onclick=()=>{rate=r;if(ok)pl.setPlaybackRate(r);rates()};return b}))};rates();
+$('sa').onclick=()=>{if(ok)$('a').value=clock(pl.getCurrentTime())};$('sb').onclick=()=>{if(ok)$('b').value=clock(Math.ceil(pl.getCurrentTime()))};$('again').onclick=back;
+$('loop').onclick=()=>{loop=!loop;$('loop').setAttribute('aria-pressed',loop)};
+$('copy').onclick=async()=>{const u=location.origin+location.pathname+'#'+new URLSearchParams({v:cur.v,s:sec($('a').value),e:sec($('b').value),l:$('l').value,t:cur.t||''});try{await navigator.clipboard.writeText(u);msg('已复制。')}catch{msg(u)}};
+async function search(){const q=$('q').value.trim(),k=localStorage.getItem(KEY);if(!q)return;if(!k){$('kd').open=true;$('key').focus();return msg('先填入 API 密钥，才能搜索。')}
+ msg('正在搜索…');const p={part:'snippet',type:'video',videoEmbeddable:'true',maxResults:'24',q,key:k};if($('l').value)p.relevanceLanguage=$('l').value;
+ try{const r=await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams(p)),j=await r.json();
+  if(!r.ok){const c=j.error?.errors?.[0]?.reason||'',d=(j.error?.details||[]).map(x=>x.reason).join();return msg(/quota|rateLimit/i.test(c)?'今天的搜索次数用完了，明天再来。':/API_KEY_INVALID/.test(d)?'密钥不对，请重新粘贴。':/REFERRER/.test(d)?'密钥的网站限制里没有这个地址，请加上 '+location.origin+'/*':/SERVICE_DISABLED|accessNotConfigured/.test(d+c)?'还没启用 YouTube Data API v3，启用后等几分钟再试。':'搜索失败：'+(j.error?.message||r.status))}
+  const v=(j.items||[]).filter(x=>x.id?.videoId);msg(v.length?'':'没有找到，换个词试试。');
+  $('res').replaceChildren(...v.map(x=>{const b=document.createElement('button'),i=new Image(),t=document.createElement('b'),c=document.createElement('span');b.className='v';i.src=x.snippet.thumbnails?.medium?.url||'';i.alt='';t.textContent=text(x.snippet.title);c.className='meta';c.textContent=text(x.snippet.channelTitle)+'，'+x.snippet.publishedAt.slice(0,10);b.append(i,t,c);b.onclick=()=>{open({v:x.id.videoId,t:t.textContent,s:0,e:0});scrollTo({top:0})};return b}))
+ }catch{msg('连不上 Google，请检查网络。')}}
+$('f').onsubmit=e=>{e.preventDefault();search()};
+$('kf').onsubmit=e=>{e.preventDefault();const v=$('key').value.trim();if(!v)return;localStorage.setItem(KEY,v);$('key').value='';$('kd').open=false;msg('密钥已保存。');if($('q').value)search()};
+$('kx').onclick=()=>{localStorage.removeItem(KEY);msg('密钥已清除。')};
+// 学习日记的地址由日记页的链接带过来，只记在这个浏览器里，不写进公开的源码
+const DI=/^https:\/\/claude\.ai\/artifact\/[\w-]+$/;
+function fromHash(){const h=new URLSearchParams(location.hash.slice(1)),v=h.get('v'),d=h.get('d');if(DI.test(d||''))localStorage.setItem('diary',d);const back=localStorage.getItem('diary');if(DI.test(back||'')){$('back').href=back;$('back').hidden=false}if(h.get('l'))$('l').value=h.get('l');if(v&&/^[\w-]{11}$/.test(v))open({v,s:+h.get('s')||0,e:+h.get('e')||0,t:h.get('t')||''});else if(h.get('q')){$('q').value=h.get('q');search()}}
+addEventListener('hashchange',fromHash);fromHash();
+}
+</script></body></html>
